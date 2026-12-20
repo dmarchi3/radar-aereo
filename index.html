@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radar Aéreo — versão 1.4</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<style>
+:root{--bg:#050b08;--panel:#0a1710;--line:#1d5a38;--green:#65f59a;--muted:#78ad8b;--bright:#b7ffce;--target:#8affaa;--sweep:#4be887;--center:#9affb7}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--green);font:14px/1.45 Consolas,Monaco,monospace}
+header{padding:18px 22px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:18px;letter-spacing:2px;margin:0;color:var(--bright)}.sub{font-size:11px;color:var(--muted);margin-top:4px;letter-spacing:1px}
+.status{font-size:11px;border:1px solid var(--line);padding:6px 9px;border-radius:3px}
+main{max-width:1200px;margin:auto;padding:18px;display:grid;grid-template-columns:260px 1fr;gap:16px}
+.panel{background:var(--panel);border:1px solid var(--line);padding:14px;border-radius:5px}.panel h2{font-size:12px;letter-spacing:1.5px;margin:0 0 14px;color:var(--bright)}
+label{display:block;font-size:11px;color:var(--muted);margin:12px 0 5px}input,select{width:100%;background:#030906;border:1px solid var(--line);color:var(--bright);padding:9px;border-radius:3px;font:13px Consolas,monospace}select{cursor:pointer}.plane-icon{background:transparent;border:0}.plane-icon svg{display:block;filter:drop-shadow(0 0 3px currentColor)}
+.coords{display:grid;grid-template-columns:1fr 1fr;gap:8px}button{background:#102b1b;color:var(--bright);border:1px solid #34764d;padding:9px 10px;border-radius:3px;font:12px Consolas,monospace;cursor:pointer}button:hover,button.active{background:#1a4b2d;border-color:var(--green)}.full{width:100%;margin-top:9px}.hint{font-size:10px;color:var(--muted);margin-top:7px}
+.viewbar{display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}.tabs{display:flex;gap:7px}.screen{position:relative;min-height:520px;background:#020704;border:1px solid var(--line);border-radius:5px;overflow:hidden}.view{display:none;width:100%;height:520px}.view.active{display:block}#radarCanvas{width:100%;height:100%;display:block}#map{background:#101b16}.legend{display:flex;gap:18px;flex-wrap:wrap;font-size:10px;color:var(--muted);margin-top:10px}.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:5px}.foot{grid-column:1/-1;text-align:center;color:#527c60;font-size:10px;padding:8px}
+.leaflet-container{background:#101b16}.leaflet-control-attribution{font-size:9px!important}.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:#07130b;color:#9affb7;border:1px solid #28613c}.leaflet-popup-content{font:12px Consolas,monospace}
+@media(max-width:760px){main{grid-template-columns:1fr;padding:10px}.screen{min-height:390px}.view{height:390px}.foot{grid-column:auto}}
+</style>
+</head>
+<body>
+<header><div><h1>◉ RADAR AÉREO</h1><div class="sub">AIR SURVEILLANCE DISPLAY · PROTÓTIPO 1.4</div></div><div class="status">● SISTEMA LOCAL · DADOS SIMULADOS</div></header>
+<main>
+<section class="panel">
+<h2>CONFIGURAÇÃO</h2>
+<label for="lat">LATITUDE DO CENTRO</label><input id="lat" type="number" step="0.0001" value="-23.5505">
+<label for="lon">LONGITUDE DO CENTRO</label><input id="lon" type="number" step="0.0001" value="-46.6333">
+<button class="full" id="apply">APLICAR CENTRO</button>
+<button class="full" id="locate">◎ USAR MINHA LOCALIZAÇÃO</button>
+<div class="hint">Você também pode clicar em um ponto do mapa para definir o centro.</div>
+<label for="theme">COR DO RADAR</label><select id="theme"><option value="green">VERDE FOSFORESCENTE</option><option value="amber">ÂMBAR</option></select>
+<label for="range">RAIO DE OBSERVAÇÃO: <strong id="rangeLabel">200 km</strong></label><input id="range" type="range" min="25" max="500" step="25" value="200">
+<div class="coords"><div><label>LAT</label><div id="readLat">-23.5505</div></div><div><label>LON</label><div id="readLon">-46.6333</div></div></div>
+<hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+<h2>ALVOS</h2><div style="font-size:22px;color:var(--bright)" id="targetCount">08</div><div class="hint">Aeronaves fictícias para demonstração.</div>
+</section>
+<section>
+<div class="viewbar"><div class="tabs"><button id="radarTab" class="active">RADAR</button><button id="mapTab">MAPA</button></div><div class="status" id="modeStatus">VISÃO RADAR 360°</div></div>
+<div class="screen"><div class="view active" id="radarView"><canvas id="radarCanvas"></canvas></div><div class="view" id="mapView"><div id="map" style="width:100%;height:100%"></div></div></div>
+<div class="legend"><span><i class="dot"></i>ALVO SIMULADO</span><span>◎ CENTRO</span><span>◌ ANÉIS DE DISTÂNCIA</span><span>ESCALA EM KM</span></div>
+</section>
+<div class="foot">PROTÓTIPO EDUCATIVO · NÃO É UM SISTEMA DE NAVEGAÇÃO OU VIGILÂNCIA AERONÁUTICA</div>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+const $=id=>document.getElementById(id);let center={lat:-23.5505,lon:-46.6333},radius=200,map,circle,centerMarker,targets=[];let sweep=0;
+const palettes={green:{bg:'#020704',line:'#1b5634',grid:'#1b5634',text:'#65b981',bright:'#a5ffc0',target:'#8affaa',sweep:'#4be887',center:'#9affb7',map:'#65f59a'},amber:{bg:'#090603',line:'#59401a',grid:'#59401a',text:'#c69a55',bright:'#ffe0a3',target:'#ffd078',sweep:'#ffbd55',center:'#ffe0a3',map:'#ffbd55'}};let palette=palettes.green;
+function setTheme(name){palette=palettes[name]||palettes.green;const root=document.documentElement;root.style.setProperty('--bg',palette.bg);root.style.setProperty('--panel',name==='amber'?'#1a1208':'#0a1710');root.style.setProperty('--line',palette.line);root.style.setProperty('--green',palette.map);root.style.setProperty('--muted',palette.text);root.style.setProperty('--bright',palette.bright);root.style.setProperty('--target',palette.target);root.style.setProperty('--sweep',palette.sweep);root.style.setProperty('--center',palette.center);if(map){drawMap()}drawRadar()}
+function planeSvg(color){return `<svg viewBox="0 0 32 32" width="25" height="25" aria-hidden="true"><path d="M16 2.5 19 13l9.5 5v3L19 18.5v7l4 2v2l-7-1.5L9 29.5v-2l4-2v-7L3.5 21v-3L13 13z" fill="${color}" stroke="${color}" stroke-width=".7" stroke-linejoin="round"/></svg>`}
+// Alvos fictícios: distância em km e rumo em graus a partir do centro.
+// Dados inteiramente fictícios: voo, distância (km), rumo (graus), altitude (pés), origem-destino.
+const demo=[['AZU1234',42,35,28000,'GRU-BSB'],['GLO4567',78,112,34000,'GIG-CNF'],['TAM3021',115,210,36000,'BSB-GRU'],['PTABC',155,285,18000,'VCP-CWB'],['AZU7788',188,65,39000,'GRU-REC'],['GLO9910',95,330,26000,'SSA-GIG'],['TAM8802',24,175,21000,'CGH-SDU'],['AZU6612',135,145,32000,'CNF-GRU']];
+function destination(lat,lon,km,bearing){const R=6371,b=bearing*Math.PI/180,p=lat*Math.PI/180,l=lon*Math.PI/180,d=km/R;const p2=Math.asin(Math.sin(p)*Math.cos(d)+Math.cos(p)*Math.sin(d)*Math.cos(b));const l2=l+Math.atan2(Math.sin(b)*Math.sin(d)*Math.cos(p),Math.cos(d)-Math.sin(p)*Math.sin(p2));return [p2*180/Math.PI,((l2*180/Math.PI+540)%360)-180]}
+function sync(){ $('lat').value=center.lat.toFixed(4);$('lon').value=center.lon.toFixed(4);$('readLat').textContent=center.lat.toFixed(4);$('readLon').textContent=center.lon.toFixed(4);$('rangeLabel').textContent=radius+' km';drawMap();drawRadar() }
+function buildMap(){if(map)return;map=L.map('map').setView([center.lat,center.lon],7);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'&copy; OpenStreetMap contributors'}).addTo(map);map.on('click',e=>{center={lat:e.latlng.lat,lon:e.latlng.lng};sync()});drawMap()}
+function drawMap(){if(!map)return;if(circle)circle.remove();if(centerMarker)centerMarker.remove();targets.forEach(t=>t.remove());targets=[];centerMarker=L.circleMarker([center.lat,center.lon],{radius:6,color:palette.center,fillColor:palette.map,fillOpacity:1}).addTo(map).bindPopup('CENTRO DE OBSERVAÇÃO');circle=L.circle([center.lat,center.lon],{radius:radius*1000,color:palette.sweep,weight:2,fillColor:palette.sweep,fillOpacity:.06}).addTo(map);demo.forEach(a=>{if(a[1]>radius)return;const p=destination(center.lat,center.lon,a[1],a[2]);const icon=L.divIcon({className:'plane-icon',html:`<div style="color:${palette.target};transform:rotate(${a[2]}deg);width:25px;height:25px">${planeSvg(palette.target)}</div>`,iconSize:[25,25],iconAnchor:[12,12]});const m=L.marker(p,{icon}).addTo(map).bindPopup(`<b>${a[0]}</b><br>Altitude: ${a[3].toLocaleString('pt-BR')} pés<br>Rota: ${a[4]}<br>Distância: ${a[1]} km<br>Rumo: ${a[2]}°<br><small>DADO SIMULADO</small>`);targets.push(m)});$('targetCount').textContent=String(demo.filter(a=>a[1]<=radius).length).padStart(2,'0')}
+function drawRadar(){
+  const c=$('radarCanvas'),rect=c.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
+  c.width=rect.width*dpr;c.height=rect.height*dpr;
+  const ctx=c.getContext('2d');ctx.scale(dpr,dpr);
+  const w=rect.width,h=rect.height,cx=w/2,cy=h/2,r=Math.min(w,h)*.42;
+  ctx.clearRect(0,0,w,h);ctx.fillStyle=palette.bg;ctx.fillRect(0,0,w,h);ctx.strokeStyle=palette.grid;ctx.lineWidth=1;
+  for(let i=1;i<=4;i++){
+    ctx.beginPath();ctx.arc(cx,cy,r*i/4,0,Math.PI*2);ctx.stroke();
+    ctx.fillStyle=palette.text;ctx.font='10px Consolas';ctx.fillText(Math.round(radius*i/4)+' km',cx+5,cy-r*i/4+12);
+  }
+  ctx.beginPath();ctx.moveTo(cx-r,cy);ctx.lineTo(cx+r,cy);ctx.moveTo(cx,cy-r);ctx.lineTo(cx,cy+r);ctx.stroke();
+  ctx.fillStyle=palette.bright;ctx.font='11px Consolas';ctx.textAlign='center';
+  ctx.fillText('N',cx,cy-r-13);ctx.fillText('S',cx,cy+r+18);ctx.fillText('W',cx-r-13,cy+4);ctx.fillText('E',cx+r+13,cy+4);
+
+  // Varredura animada, apenas estética.
+  const angle=sweep,amber=$('theme').value==='amber';
+  let grad=ctx.createRadialGradient(cx,cy,0,cx,cy,r);
+  grad.addColorStop(0,amber?'rgba(255,189,85,.02)':'rgba(68,240,130,.02)');
+  grad.addColorStop(1,amber?'rgba(255,189,85,.20)':'rgba(68,240,130,.20)');
+  ctx.save();ctx.translate(cx,cy);ctx.rotate(angle);ctx.beginPath();ctx.moveTo(0,0);ctx.arc(0,0,r,-.13,.02);ctx.closePath();ctx.fillStyle=grad;ctx.fill();
+  ctx.strokeStyle=palette.sweep;ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(r,0);ctx.stroke();ctx.restore();
+
+  ctx.fillStyle=palette.center;ctx.beginPath();ctx.arc(cx,cy,3.5,0,Math.PI*2);ctx.fill();
+
+  // Primeiro calculamos todas as posições para que as etiquetas possam ser
+  // distribuídas sem depender da ordem em que os aviões são desenhados.
+  const visible=demo.filter(a=>a[1]<=radius).map(a=>{
+    const rr=r*a[1]/radius,ang=(a[2]-90)*Math.PI/180;
+    return {a,x:cx+Math.cos(ang)*rr,y:cy+Math.sin(ang)*rr};
+  });
+
+  // Desenha todas as silhuetas antes das etiquetas.
+  visible.forEach(({a,x,y})=>{
+    ctx.save();ctx.translate(x,y);ctx.rotate(a[2]*Math.PI/180);
+    ctx.shadowColor=palette.target;ctx.shadowBlur=7;
+    ctx.fillStyle=palette.target;ctx.strokeStyle=palette.bright;ctx.lineWidth=.8;
+    ctx.beginPath();
+    ctx.moveTo(0,-13);ctx.lineTo(1.8,-5);ctx.lineTo(11,1);ctx.lineTo(11.5,3.5);
+    ctx.lineTo(2.2,1.5);ctx.lineTo(1.5,8);ctx.lineTo(4.2,10);ctx.lineTo(4.2,11.5);
+    ctx.lineTo(0,10.2);ctx.lineTo(-4.2,11.5);ctx.lineTo(-4.2,10);ctx.lineTo(-1.5,8);
+    ctx.lineTo(-2.2,1.5);ctx.lineTo(-11.5,3.5);ctx.lineTo(-11,1);ctx.lineTo(-1.8,-5);
+    ctx.closePath();ctx.fill();ctx.stroke();ctx.restore();
+  });
+
+  // Distribuição automática das caixas: testa posições ao redor de cada avião
+  // e escolhe a que menos colide com etiquetas já posicionadas e outros alvos.
+  const labelW=112,labelH=39,pad=5,gap=13,placed=[];
+  const boxesOverlap=(p,q)=>p.x<q.x+q.w&&p.x+p.w>q.x&&p.y<q.y+q.h&&p.y+p.h>q.y;
+  const overlapArea=(p,q)=>{
+    const dx=Math.max(0,Math.min(p.x+p.w,q.x+q.w)-Math.max(p.x,q.x));
+    const dy=Math.max(0,Math.min(p.y+p.h,q.y+q.h)-Math.max(p.y,q.y));
+    return dx*dy;
+  };
+  // Coloca primeiro os alvos mais próximos da borda, que têm menos espaço livre.
+  const ordered=[...visible].sort((p,q)=>q.y-p.y);
+  ordered.forEach(({a,x,y})=>{
+    const candidates=[
+      {x:x+gap,y:y-labelH/2},{x:x-labelW-gap,y:y-labelH/2},
+      {x:x-labelW/2,y:y-labelH-gap},{x:x-labelW/2,y:y+gap},
+      {x:x+gap,y:y-labelH-gap},{x:x-labelW-gap,y:y-labelH-gap},
+      {x:x+gap,y:y+gap},{x:x-labelW-gap,y:y+gap},
+      {x:x+20,y:y-labelH-22},{x:x-labelW-20,y:y+22}
+    ];
+    let best=null,bestScore=Infinity;
+    candidates.forEach(raw=>{
+      const box={x:Math.max(4,Math.min(w-labelW-4,raw.x)),y:Math.max(4,Math.min(h-labelH-4,raw.y)),w:labelW,h:labelH};
+      let score=Math.hypot((box.x+labelW/2)-x,(box.y+labelH/2)-y)*.08;
+      // Penaliza fortemente a sobreposição entre quadros informativos.
+      placed.forEach(other=>{score+=overlapArea(box,other)*30+ (boxesOverlap(box,other)?5000:0)});
+      // Evita cobrir os símbolos dos demais aviões.
+      visible.forEach(v=>{
+        if(v===undefined||v.x===x&&v.y===y)return;
+        const iconBox={x:v.x-12,y:v.y-12,w:24,h:24};
+        score+=overlapArea(box,iconBox)*18;
+      });
+      // Prefere quadros inteiramente visíveis, sem cortar nas bordas.
+      score+=Math.abs(raw.x-box.x)*20+Math.abs(raw.y-box.y)*20;
+      if(score<bestScore){bestScore=score;best=box;}
+    });
+    placed.push(best);
+    // Linha-guia discreta liga o quadro ao avião.
+    const ex=Math.max(best.x,Math.min(x,best.x+best.w));
+    const ey=Math.max(best.y,Math.min(y,best.y+best.h));
+    ctx.save();ctx.strokeStyle=palette.line;ctx.globalAlpha=.9;ctx.lineWidth=.8;
+    ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(ex,ey);ctx.stroke();ctx.restore();
+    ctx.save();ctx.fillStyle=palette.bg;ctx.globalAlpha=.94;ctx.fillRect(best.x,best.y,best.w,best.h);
+    ctx.globalAlpha=1;ctx.strokeStyle=palette.line;ctx.lineWidth=1;ctx.strokeRect(best.x,best.y,best.w,best.h);
+    ctx.textAlign='left';ctx.textBaseline='top';
+    ctx.font='bold 10px Consolas';ctx.fillStyle=palette.bright;ctx.fillText(a[0],best.x+pad,best.y+4);
+    ctx.font='9px Consolas';ctx.fillStyle=palette.text;ctx.fillText('ALT '+a[3].toLocaleString('en-US')+' FT',best.x+pad,best.y+16);
+    ctx.font='9px Consolas';ctx.fillStyle=palette.target;ctx.fillText(a[4],best.x+pad,best.y+28);
+    ctx.restore();
+  });
+  $('targetCount').textContent=String(visible.length).padStart(2,'0');
+}
+function animate(){sweep+=.008;if($('radarView').classList.contains('active'))drawRadar();requestAnimationFrame(animate)}
+$('apply').onclick=()=>{const lat=Number($('lat').value),lon=Number($('lon').value);if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180){alert('Confira as coordenadas. Latitude: -90 a 90; longitude: -180 a 180.');return}center={lat,lon};sync();if(map)map.setView([lat,lon],7)};
+$('locate').onclick=()=>{if(!navigator.geolocation){alert('Este navegador não oferece geolocalização.');return}navigator.geolocation.getCurrentPosition(pos=>{center={lat:pos.coords.latitude,lon:pos.coords.longitude};sync();if(map)map.setView([center.lat,center.lon],7)},()=>alert('Não foi possível obter a localização. Confira a permissão do navegador.'))};
+$('range').oninput=e=>{radius=Number(e.target.value);sync()};
+function show(which){$('radarView').classList.toggle('active',which==='radar');$('mapView').classList.toggle('active',which==='map');$('radarTab').classList.toggle('active',which==='radar');$('mapTab').classList.toggle('active',which==='map');$('modeStatus').textContent=which==='radar'?'VISÃO RADAR 360°':'MAPA GEOGRÁFICO';if(which==='map'){buildMap();setTimeout(()=>map.invalidateSize(),100)}else drawRadar()}
+$('radarTab').onclick=()=>show('radar');$('mapTab').onclick=()=>show('map');$('theme').onchange=e=>setTheme(e.target.value);window.addEventListener('resize',drawRadar);sync();animate();
+</script>
+</body>
+</html>
